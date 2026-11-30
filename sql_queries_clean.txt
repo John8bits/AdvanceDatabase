@@ -1,0 +1,242 @@
+-- Step 2: Preview date conversion
+
+-- SELECT
+--     Registration_Date AS original_registration,
+
+--     STR_TO_DATE(Registration_Date, '%d-%m-%Y')
+--         AS converted_registration,
+
+--     Last_Donation_Date AS original_last_donation,
+
+--     CASE
+--         WHEN Last_Donation_Date = 'Never' THEN NULL
+--         ELSE STR_TO_DATE(Last_Donation_Date, '%d-%m-%Y')
+--     END AS converted_last_donation
+
+-- FROM blood_donor_raw_dataset
+-- LIMIT 10;
+
+-- Step 3: Preview data cleaning
+
+-- SELECT
+--     TRIM(Donor_ID) AS donor_id,
+
+--     CONCAT(
+--         UPPER(LEFT(TRIM(Gender), 1)),
+--         LOWER(SUBSTRING(TRIM(Gender), 2))
+--     ) AS gender,
+
+--     UPPER(TRIM(Blood_Group)) AS blood_group,
+
+--     TRIM(City) AS city,
+--     TRIM(State) AS state_name,
+--     TRIM(Country) AS country,
+--     TRIM(Donation_Center) AS center_name
+
+-- FROM blood_donor_raw_dataset
+-- LIMIT 10;
+
+-- Step 4: Preview age group classification
+
+SELECT
+    Donor_ID,
+    CAST(Age AS UNSIGNED) AS age,
+
+    CASE
+        WHEN Age BETWEEN 18 AND 24 THEN '18-24'
+        WHEN Age BETWEEN 25 AND 34 THEN '25-34'
+        WHEN Age BETWEEN 35 AND 44 THEN '35-44'
+        WHEN Age BETWEEN 45 AND 54 THEN '45-54'
+        WHEN Age BETWEEN 55 AND 65 THEN '55-65'
+        ELSE 'Other'
+    END AS age_group
+
+FROM blood_donor_raw_dataset
+LIMIT 10;
+
+-- Step 5: Check gender categories
+
+SELECT
+    TRIM(Gender) AS gender,
+    COUNT(*) AS total_donors
+
+FROM blood_donor_raw_dataset
+GROUP BY TRIM(Gender);
+
+-- Step 6: Preview eligibility conversion
+
+SELECT
+    Donor_ID,
+    Eligible_for_Donation,
+
+    CASE
+        WHEN TRIM(Eligible_for_Donation) = 'Yes' THEN 1
+        WHEN TRIM(Eligible_for_Donation) = 'No' THEN 0
+        ELSE NULL
+    END AS eligible_flag
+
+FROM blood_donor_raw_dataset
+LIMIT 10;
+
+
+-- Step 7: Preview numeric conversion
+
+SELECT
+    Donor_ID,
+
+    CAST(Age AS UNSIGNED)
+        AS age,
+
+    CAST(Total_Donations AS UNSIGNED)
+        AS total_donations,
+
+    CAST(Weight_kg AS DECIMAL(5,1))
+        AS weight_kg,
+
+    CAST(Hemoglobin_g_dL AS DECIMAL(4,1))
+        AS hemoglobin_g_dl
+
+FROM blood_donor_raw_dataset
+LIMIT 10;
+
+
+
+-- Step 8: Create and populate the staging table
+
+CREATE TABLE blood_etl_staging AS
+SELECT
+    TRIM(Donor_ID) AS donor_id,
+
+    -- Gender standardization
+    CONCAT(
+        UPPER(LEFT(TRIM(Gender), 1)),
+        LOWER(SUBSTRING(TRIM(Gender), 2))
+    ) AS gender,
+
+    -- Age conversion
+    CAST(Age AS UNSIGNED) AS age,
+
+    -- Age group classification
+    CASE
+        WHEN Age BETWEEN 18 AND 24 THEN '18-24'
+        WHEN Age BETWEEN 25 AND 34 THEN '25-34'
+        WHEN Age BETWEEN 35 AND 44 THEN '35-44'
+        WHEN Age BETWEEN 45 AND 54 THEN '45-54'
+        WHEN Age BETWEEN 55 AND 65 THEN '55-65'
+        ELSE 'Other'
+    END AS age_group,
+
+    -- Text standardization
+    UPPER(TRIM(Blood_Group)) AS blood_group,
+    TRIM(City) AS city,
+    TRIM(State) AS state_name,
+    TRIM(Country) AS country,
+    TRIM(Donation_Center) AS center_name,
+
+    -- Registration date conversion
+    STR_TO_DATE(
+        TRIM(Registration_Date), '%d-%m-%Y'
+    ) AS registration_date,
+
+    -- Last donation date conversion
+    CASE
+        WHEN TRIM(Last_Donation_Date) = 'Never'
+        THEN NULL
+        ELSE STR_TO_DATE(
+            TRIM(Last_Donation_Date), '%d-%m-%Y'
+        )
+    END AS last_donation_date,
+
+    -- Total donations conversion
+    CAST(Total_Donations AS UNSIGNED)
+        AS total_donations,
+
+    -- Eligibility conversion
+    CASE
+        WHEN TRIM(Eligible_for_Donation) = 'Yes'
+        THEN 1
+        WHEN TRIM(Eligible_for_Donation) = 'No'
+        THEN 0
+        ELSE NULL
+    END AS eligible_flag,
+
+    -- Weight and hemoglobin conversion
+    CAST(Weight_kg AS DECIMAL(5,1))
+        AS weight_kg,
+
+    CAST(Hemoglobin_g_dL AS DECIMAL(4,1))
+        AS hemoglobin_g_dl,
+
+    -- Never donated flag
+    CASE
+        WHEN TRIM(Last_Donation_Date) = 'Never'
+        THEN 1
+        ELSE 0
+    END AS never_donated_flag,
+
+    -- Medical condition flag
+    CASE
+        WHEN Medical_Condition IS NULL
+             OR TRIM(Medical_Condition) = ''
+        THEN NULL
+        WHEN TRIM(Medical_Condition) = 'None'
+        THEN 0
+        ELSE 1
+    END AS medical_condition_flag,
+
+    -- Low hemoglobin flag
+    CASE
+        WHEN Hemoglobin_g_dL < 12.5
+        THEN 1
+        ELSE 0
+    END AS low_hemoglobin_flag,
+
+    -- Date inconsistency flag
+    CASE
+        WHEN TRIM(Last_Donation_Date) = 'Never'
+        THEN 0
+
+        WHEN STR_TO_DATE(
+            TRIM(Last_Donation_Date), '%d-%m-%Y'
+        ) < STR_TO_DATE(
+            TRIM(Registration_Date), '%d-%m-%Y'
+        )
+        THEN 1
+
+        ELSE 0
+    END AS date_issue_flag
+
+FROM blood_donor_raw_dataset;
+
+
+-- verify
+-- Step 10: Display transformed records
+
+SELECT *
+FROM blood_etl_staging
+LIMIT 10;
+
+Check the table structure:	
+DESCRIBE blood_etl_staging;
+
+
+-- Step 11: Validate the transformation results
+
+SELECT
+    COUNT(*) AS total_donors,
+    COUNT(DISTINCT donor_id) AS unique_donors,
+
+    SUM(total_donations) AS total_donations,
+
+    SUM(eligible_flag = 1) AS eligible_donors,
+    SUM(eligible_flag = 0) AS not_eligible_donors,
+
+    SUM(never_donated_flag) AS never_donated,
+
+    SUM(medical_condition_flag) AS with_condition,
+
+    SUM(low_hemoglobin_flag) AS low_hemoglobin,
+
+    SUM(date_issue_flag) AS inconsistent_dates
+
+FROM blood_etl_staging;
